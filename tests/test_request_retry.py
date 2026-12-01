@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import pytest
 from modbus_connection import (
@@ -312,6 +313,78 @@ async def test_write_error_other_than_timeout_is_not_retried(
 
     assert exc_info.value.__cause__ is error
     assert flaky.attempts == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("times", range(1, MAX_ATTEMPTS))
+async def test_filter_change_date_write_succeeds_after_timeouts(
+    mock_modbus_unit, times: int
+) -> None:
+    flaky = _Flaky(mock_modbus_unit, "write_registers", 20546, _timeout(), times)
+    events = _capture_writes(mock_modbus_unit)
+
+    device = ValloxDevice(mock_modbus_unit)
+    await device.async_set_filter_change_date(date(2025, 12, 24))
+
+    assert [(e.address, e.values, e.function_code) for e in events] == [
+        (20546, [24, 12, 25], 0x10)
+    ]
+    assert flaky.attempts == times + 1
+
+
+@pytest.mark.asyncio
+async def test_filter_change_date_write_raises_after_persistent_timeout(
+    mock_modbus_unit,
+) -> None:
+    error = _timeout()
+    flaky = _Flaky(mock_modbus_unit, "write_registers", 20546, error, None)
+    events = _capture_writes(mock_modbus_unit)
+
+    device = ValloxDevice(mock_modbus_unit)
+    with pytest.raises(ValloxConnectionError) as exc_info:
+        await device.async_set_filter_change_date(date(2025, 12, 24))
+
+    assert exc_info.value.__cause__ is error
+    assert flaky.attempts == MAX_ATTEMPTS
+    assert events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [IllegalDataValueError(), IllegalDataAddressError(), ModbusConnectionError("lost")],
+)
+async def test_filter_change_date_write_error_other_than_timeout_is_not_retried(
+    mock_modbus_unit, error: Exception
+) -> None:
+    flaky = _Flaky(mock_modbus_unit, "write_registers", 20546, error, None)
+
+    device = ValloxDevice(mock_modbus_unit)
+    with pytest.raises(ValloxConnectionError) as exc_info:
+        await device.async_set_filter_change_date(date(2025, 12, 24))
+
+    assert exc_info.value.__cause__ is error
+    assert flaky.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_filter_change_date_retry_is_logged(
+    mock_modbus_unit, caplog: pytest.LogCaptureFixture
+) -> None:
+    _Flaky(mock_modbus_unit, "write_registers", 20546, _timeout(), 1)
+    device = ValloxDevice(mock_modbus_unit)
+
+    with caplog.at_level(logging.DEBUG, logger="vallox_modbus"):
+        await device.async_set_filter_change_date(date(2025, 12, 24))
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "vallox_modbus.retry"
+    ] == [
+        "write_registers(20546, [24, 12, 25]) timed out, retrying "
+        f"(attempt 2 of {MAX_ATTEMPTS}): Response timeout after 1.0 seconds",
+    ]
 
 
 # -- profile sequence ----------------------------------------------------------
