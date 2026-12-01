@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from enum import IntEnum
 from typing import Any
 
 from .enums import BasicProfile, SystemMode
 
+# The filter change year register holds two digits (0..99), read as 2000 + YY.
+MIN_FILTER_CHANGE_YEAR = 2000
+MAX_FILTER_CHANGE_YEAR = 2099
 MIN_AIR_TEMPERATURE_TARGET = 5.0
 MAX_AIR_TEMPERATURE_TARGET = 25.0
 MIN_DURATION = 1
@@ -46,6 +50,19 @@ def air_temperature_target(value: Any) -> float:
     raise ValueError(
         "temperature target must be between "
         f"{MIN_AIR_TEMPERATURE_TARGET} and {MAX_AIR_TEMPERATURE_TARGET} °C"
+    )
+
+
+def filter_change_date(value: Any) -> date:
+    """Validate a filter change date that the two-digit year register can hold."""
+
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ValueError("filter change date must be a date")
+    if MIN_FILTER_CHANGE_YEAR <= value.year <= MAX_FILTER_CHANGE_YEAR:
+        return value
+    raise ValueError(
+        "filter change date year must be between "
+        f"{MIN_FILTER_CHANGE_YEAR} and {MAX_FILTER_CHANGE_YEAR}"
     )
 
 

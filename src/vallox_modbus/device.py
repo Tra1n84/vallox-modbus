@@ -24,7 +24,13 @@ from .runtime import ValloxRuntime
 from .sensors import ValloxSensors
 from .settings import ValloxSettings
 from .timer_switches import ValloxTimerSwitches
-from .validators import MAX_DURATION, MIN_DURATION, duration_minutes
+from .validators import (
+    MAX_DURATION,
+    MIN_DURATION,
+    MIN_FILTER_CHANGE_YEAR,
+    duration_minutes,
+    filter_change_date,
+)
 
 # The validated unit answers within about 15 ms but leaves some requests
 # unanswered for up to a few seconds (see docs/hardware-validation.md). A short
@@ -451,3 +457,32 @@ class ValloxDevice(Device):
         """Set whether heat recovery cell bypass is locked."""
 
         await self._async_write(self.configuration, "bypass_locked", locked)
+
+    async def async_set_filter_change_date(self, value: date) -> None:
+        """Set the last filter change date.
+
+        Writes day, month and two-digit year (``value.year - 2000``) to
+        20546..20548 with a single FC16 request, so the library never writes
+        the registers one by one. ``value`` must be a ``date``, not a
+        ``datetime``, with a year of 2000..2099. Raises
+        ``ValloxInvalidInputError`` before writing anything for invalid input
+        and ``ValloxConnectionError`` if the write still fails after its
+        timeout retries. Like the other writes, this does not change the read
+        values; ``settings.filter_change_date`` and ``next_filter_change_date``
+        follow after the next ``async_update_settings()``. The unit
+        recalculates ``runtime.filter_remaining`` (4620) from the new date
+        within a few minutes.
+
+        The request was validated on hardware from a diagnostic script.
+        """
+
+        try:
+            value = filter_change_date(value)
+        except (TypeError, ValueError) as err:
+            raise ValloxInvalidInputError(str(err)) from err
+        address = self.settings.resolved_fields["filter_changed_day"].address
+        values = [value.day, value.month, value.year - MIN_FILTER_CHANGE_YEAR]
+        try:
+            await self._request_unit.write_registers(address, values)
+        except ModbusError as err:
+            raise ValloxConnectionError(str(err)) from err

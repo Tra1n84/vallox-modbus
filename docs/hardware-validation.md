@@ -49,7 +49,7 @@ Details of each validation run are in the [History](#history).
 | Profile with duration | `async_set_profile(profile, duration)`, also `65535` | ⚠️ not validated |
 | Timer switch writes | `21766`, `21767`, `21772` (FC06), used by `async_set_profile()` with a duration | ⚠️ not validated |
 | Bypass lock | `async_set_bypass_locked()` | ⚠️ not validated |
-| Filter change date | `20546..20548` | ⛔ no library API |
+| Filter change date | `async_set_filter_change_date()`, one FC16 request to `20546..20548` | ✅ same request from a diagnostic script |
 
 ### Communication
 
@@ -75,6 +75,11 @@ Reads:
   reported because no register-specific no-sensor marker was verified.
 - The filter change date registers `20546..20548` hold day, month and the
   year as `YY` of `20YY`.
+- The panel's "Replace filters" date follows `4620`, the current date plus
+  the remaining filter days. While the next filter change was overdue and
+  `4620` read `0`, it showed the current date. `next_filter_change_date` adds
+  `20537` to the last filter change, as the core `vallox` integration does, so
+  both dates differ only while the filter change is overdue.
 
 Writes:
 
@@ -88,6 +93,10 @@ Writes:
 - `async_set_power(False)` set system mode to `Off`, fan speed to `0 %`, and
   extract and supply fan speeds to `0 RPM`.
 - `async_set_power(True)` restored system mode to `Normal`.
+- The unit accepts one FC16 request to `20546..20548` for the filter change
+  date and stores all three registers, also when the new day is invalid for
+  the stored month. It recalculates `4620` from the new date within a few
+  minutes, not at once.
 
 Profiles and the MyVallox Control panel:
 
@@ -237,14 +246,11 @@ Boost during defrosting:
   whether the fan speeds change and whether Boost starts after defrosting
   ends.
 
-Filter change date write (diagnostic only, no library API):
+Filter change date write:
 
-- [ ] Note the current values of `20546..20548`.
-- [ ] Write a test date with a raw diagnostic call, for example
-  `await unit.write_registers(20546, [day, month, year - 2000])`, and confirm
-  it in the user interface. Record whether FC16 and FC06 are accepted.
-- [ ] Check whether the write also changes `4620` remaining filter days.
-- [ ] Restore the noted values.
+- [ ] Call `await device.async_set_filter_change_date(test_date)` itself, for
+  example through the Home Assistant integration. Confirm the result of the
+  diagnostic run on 2026-12-01 and restore the date afterwards.
 
 ## History
 
@@ -402,3 +408,28 @@ Filter change date, from the first diagnostics:
   filter change.
 - With the filter change interval `20537` of 180 days the next filter change
   is 2025-08-19; remaining filter days `4620` read `0`.
+
+### 2026-12-01: Filter change date write
+
+A diagnostic script sent the request of `async_set_filter_change_date()`, one
+FC16 `write_registers(20546, [day, month, year - 2000])`, with the Home
+Assistant integration disabled. It read `20546..20548`, `20537` and `4620`
+before, 2 seconds after and a few minutes after each write. `20537` stayed at
+180 days.
+
+| Written date | `20546..20548` after the write | `4620` after 2 seconds | `4620` after a few minutes |
+| --- | --- | --- | --- |
+| Initial state | `20`, `2`, `25` | | `0` |
+| 2026-11-21 | `21`, `11`, `26` | `0` | `170` |
+| 2026-10-31 | `31`, `10`, `26` | `170` | `149` |
+| 2025-02-20 (restored) | `20`, `2`, `25` | | `0` |
+
+- The unit acknowledged every FC16 request without a timeout.
+- 2026-10-31 was written while the stored month was November, so day `31` was
+  invalid for the stored month. The unit stored all three registers.
+- `4620` followed the new date within a few minutes, in both directions:
+  2027-05-20 is 170 days and 2027-04-29 is 149 days after 2026-12-01. The
+  restored overdue date gave `0` again.
+- After the write of 2026-11-21 the panel showed 21.11.2026 as the last filter
+  change at once. "Replace filters" kept the current date until `4620` changed
+  and then showed 20.05.2027, which matches `next_filter_change_date`.

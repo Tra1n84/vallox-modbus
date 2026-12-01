@@ -9,11 +9,13 @@ The core read model and the main documented control writes are implemented.
 
 Write support is intentionally scoped to semantic operations for profile
 selection, power, profile fan speeds, temperature targets, timers/durations,
-Extra profile settings and bypass lock. The coordinated `async_set_profile()`
-sequence without a duration is hardware-validated for every profile.
-Bypass-lock writes, `async_set_profile()` with an explicit duration and timer
-switch writes still need hardware validation. Broad Vallox MV model
-compatibility has not yet been validated.
+Extra profile settings, bypass lock and the last filter change date. The
+coordinated `async_set_profile()` sequence without a duration is
+hardware-validated for every profile, the filter change date write with the
+same request from a diagnostic script. Bypass-lock writes,
+`async_set_profile()` with an explicit duration and timer switch writes still
+need hardware validation. Broad Vallox MV model compatibility has not yet been
+validated.
 
 Hardware communication has been tested against one Vallox ValloPlus 510 MV
 installation over Modbus RTU with unit ID 1, 19200 baud, 8 data bits, even
@@ -138,8 +140,8 @@ Writable registers:
 - configured Boost, Fireplace, and Extra durations
 - Extra profile fan and supply air temperature settings
 - heat recovery cell bypass lock
-
-Filter change date writes are not supported.
+- last filter change date with `async_set_filter_change_date()`, see
+  [Filter Change Date](#filter-change-date)
 
 ## Profile Changes
 
@@ -181,6 +183,35 @@ writes may
 already be applied, `completed` lists the acknowledged register addresses, and
 `failed` names the register whose write failed and may or may not have been
 applied. Refresh the readings after any error.
+
+## Filter Change Date
+
+`async_set_filter_change_date(value)` writes the last filter change date to
+`20546` FILTER_CHANGED_DAY, `20547` FILTER_CHANGED_MONTH and `20548`
+FILTER_CHANGED_YEAR with a single FC16 request starting at `20546`.
+
+- `value` must be a `datetime.date` with a year from 2000 to 2099, because the
+  year register holds two digits (`0..99`) and is read as `2000 + YY`. A
+  `datetime` is rejected. Invalid input raises `ValloxInvalidInputError` before
+  anything is written.
+- The library never writes the three registers one by one; the single
+  `filter_changed_*` fields stay read-only.
+- A timed-out request is retried like every other write, see
+  [Request Retries](#request-retries). Other Modbus errors raise
+  `ValloxConnectionError`.
+- The write does not update the read values. `settings.filter_change_date` and
+  `next_filter_change_date` follow after the next `async_update_settings()`.
+- The unit recalculates `runtime.filter_remaining` (`4620`
+  REMAINING_TIME_FOR_FILTER) from the new date within a few minutes, not at
+  once; it reads `0` while the filter change is overdue. The control panel's
+  "Replace filters" date follows `4620`.
+
+Reading the filter change date, including the year as `YY` of `20YY`, is
+hardware-validated. The validated unit accepted the FC16 request and stored
+all three registers, also with a day that was invalid for the stored month. It
+recalculated `4620` from the new date. The request was sent by a diagnostic
+script, not yet by `async_set_filter_change_date()` itself. See
+[docs/hardware-validation.md](docs/hardware-validation.md).
 
 ## Errors
 
@@ -246,8 +277,9 @@ requests (`VALLOX_MESSAGE_SPACING`), so a lost response costs about
 Write methods are exposed as explicit semantic operations on `ValloxDevice`,
 such as `async_set_power()`, `async_set_profile()`,
 `async_set_basic_profile()`,
-`async_set_home_fan_speed()`, and
-`async_set_home_air_temperature_target()`. The library does not expose a
+`async_set_home_fan_speed()`,
+`async_set_home_air_temperature_target()` and
+`async_set_filter_change_date()`. The library does not expose a
 generic arbitrary register write API.
 
 ## Example

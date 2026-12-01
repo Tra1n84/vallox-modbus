@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+
 import pytest
 from modbus_connection import IllegalDataValueError, ModbusTimeoutError
 
@@ -10,6 +12,7 @@ from vallox_modbus import (
     ValloxInvalidInputError,
 )
 from vallox_modbus.measurements import ValloxMeasurements
+from vallox_modbus.settings import ValloxSettings
 
 
 def _capture_writes(mock_modbus_unit) -> list:
@@ -128,12 +131,105 @@ async def test_device_rejects_out_of_range_writes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (date(2025, 12, 24), [24, 12, 25]),
+        (date(2000, 1, 1), [1, 1, 0]),
+        (date(2099, 12, 31), [31, 12, 99]),
+        (date(2024, 2, 29), [29, 2, 24]),
+    ],
+)
+async def test_device_writes_filter_change_date(
+    mock_modbus_unit, value: date, expected: list[int]
+) -> None:
+    events = _capture_writes(mock_modbus_unit)
+    device = ValloxDevice(mock_modbus_unit)
+
+    await device.async_set_filter_change_date(value)
+
+    assert _writes(events) == [(20546, expected, 0x10)]
+
+
+def test_filter_change_date_registers_are_consecutive(mock_modbus_unit) -> None:
+    fields = ValloxSettings(mock_modbus_unit).resolved_fields
+
+    assert [
+        fields[name].address
+        for name in (
+            "filter_changed_day",
+            "filter_changed_month",
+            "filter_changed_year",
+        )
+    ] == [20546, 20547, 20548]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value",
+    [
+        date(1999, 12, 31),
+        date(2100, 1, 1),
+        datetime(2025, 12, 24, 12, 0),
+        "2025-12-24",
+        None,
+        20251224,
+    ],
+)
+async def test_device_rejects_invalid_filter_change_date(
+    mock_modbus_unit, value: object
+) -> None:
+    events = _capture_writes(mock_modbus_unit)
+    device = ValloxDevice(mock_modbus_unit)
+
+    with pytest.raises(ValloxInvalidInputError) as exc_info:
+        await device.async_set_filter_change_date(value)
+
+    assert isinstance(exc_info.value, ValueError)
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_filter_change_date_write_leaves_readings_until_update(
+    mock_modbus_unit,
+) -> None:
+    mock_modbus_unit.holding[20499] = [0] * 4
+    mock_modbus_unit.holding[20505] = [0] * 4
+    mock_modbus_unit.holding[20511] = [0] * 4
+    mock_modbus_unit.holding[20544] = [30, 15, 1, 2, 26]
+    device = ValloxDevice(mock_modbus_unit)
+    await device.settings.async_update()
+
+    await device.async_set_filter_change_date(date(2025, 12, 24))
+
+    assert device.settings.filter_change_date == date(2026, 2, 1)
+    await device.settings.async_update()
+    assert device.settings.filter_change_date == date(2025, 12, 24)
+
+
+@pytest.mark.asyncio
 async def test_read_only_fields_are_not_writable(mock_modbus_unit) -> None:
     events = _capture_writes(mock_modbus_unit)
     measurements = ValloxMeasurements(mock_modbus_unit)
 
     with pytest.raises(AttributeError):
         await measurements.write("fan_speed", 50)
+
+    assert events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field", ["filter_changed_day", "filter_changed_month", "filter_changed_year"]
+)
+async def test_filter_change_date_fields_are_not_writable_one_by_one(
+    mock_modbus_unit, field: str
+) -> None:
+    events = _capture_writes(mock_modbus_unit)
+    settings = ValloxSettings(mock_modbus_unit)
+
+    with pytest.raises(AttributeError):
+        await settings.write(field, 1)
 
     assert events == []
 
@@ -157,6 +253,7 @@ SETTER_CALLS = [
     ("async_set_extra_supply_fan", 50, 20495),
     ("async_set_extra_duration", 10, 20496),
     ("async_set_bypass_locked", True, 20552),
+    ("async_set_filter_change_date", date(2025, 12, 24), 20546),
 ]
 
 
