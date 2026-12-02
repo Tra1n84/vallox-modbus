@@ -11,11 +11,10 @@ Write support is intentionally scoped to semantic operations for profile
 selection, power, profile fan speeds, temperature targets, timers/durations,
 Extra profile settings, bypass lock and the last filter change date. The
 coordinated `async_set_profile()` sequence without a duration is
-hardware-validated for every profile, the filter change date write with the
-same request from a diagnostic script. Bypass-lock writes,
-`async_set_profile()` with an explicit duration and timer switch writes still
-need hardware validation. Broad Vallox MV model compatibility has not yet been
-validated.
+hardware-validated for every profile, as is the filter change date write.
+Bypass-lock writes, `async_set_profile()` with an explicit duration and timer
+switch writes still need hardware validation. Broad Vallox MV model
+compatibility has not yet been validated.
 
 Hardware communication has been tested against one Vallox ValloPlus 510 MV
 installation over Modbus RTU with unit ID 1, 19200 baud, 8 data bits, even
@@ -202,15 +201,15 @@ FILTER_CHANGED_YEAR with a single FC16 request starting at `20546`.
 - The write does not update the read values. `settings.filter_change_date` and
   `next_filter_change_date` follow after the next `async_update_settings()`.
 - The unit recalculates `runtime.filter_remaining` (`4620`
-  REMAINING_TIME_FOR_FILTER) from the new date within a few minutes, not at
-  once; it reads `0` while the filter change is overdue. The control panel's
-  "Replace filters" date follows `4620`.
+  REMAINING_TIME_FOR_FILTER) from the new date within a few minutes, not
+  always at once; it reads `0` while the filter change is overdue. The control
+  panel's "Replace filters" date follows `4620`.
 
 Reading the filter change date, including the year as `YY` of `20YY`, is
 hardware-validated. The validated unit accepted the FC16 request and stored
 all three registers, also with a day that was invalid for the stored month. It
-recalculated `4620` from the new date. The request was sent by a diagnostic
-script, not yet by `async_set_filter_change_date()` itself. See
+recalculated `4620` from the new date. `async_set_filter_change_date()` itself
+was validated through the Home Assistant integration. See
 [docs/hardware-validation.md](docs/hardware-validation.md).
 
 ## Errors
