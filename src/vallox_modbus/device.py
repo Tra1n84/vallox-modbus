@@ -473,7 +473,7 @@ class ValloxDevice(Device):
         recalculates ``runtime.filter_remaining`` (4620) from the new date
         within a few minutes.
 
-        The request was validated on hardware from a diagnostic script.
+        Validated on hardware, also through the Home Assistant integration.
         """
 
         try:

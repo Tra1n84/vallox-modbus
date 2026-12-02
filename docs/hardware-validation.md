@@ -49,7 +49,7 @@ Details of each validation run are in the [History](#history).
 | Profile with duration | `async_set_profile(profile, duration)`, also `65535` | ⚠️ not validated |
 | Timer switch writes | `21766`, `21767`, `21772` (FC06), used by `async_set_profile()` with a duration | ⚠️ not validated |
 | Bypass lock | `async_set_bypass_locked()` | ⚠️ not validated |
-| Filter change date | `async_set_filter_change_date()`, one FC16 request to `20546..20548` | ✅ same request from a diagnostic script |
+| Filter change date | `async_set_filter_change_date()`, one FC16 request to `20546..20548` | ✅ |
 
 ### Communication
 
@@ -96,7 +96,7 @@ Writes:
 - The unit accepts one FC16 request to `20546..20548` for the filter change
   date and stores all three registers, also when the new day is invalid for
   the stored month. It recalculates `4620` from the new date within a few
-  minutes, not at once.
+  minutes, not always at once.
 
 Profiles and the MyVallox Control panel:
 
@@ -245,12 +245,6 @@ Boost during defrosting:
   record whether `4612` keeps the configured duration or returns to `0`,
   whether the fan speeds change and whether Boost starts after defrosting
   ends.
-
-Filter change date write:
-
-- [ ] Call `await device.async_set_filter_change_date(test_date)` itself, for
-  example through the Home Assistant integration. Confirm the result of the
-  diagnostic run on 2026-12-01 and restore the date afterwards.
 
 ## History
 
@@ -433,3 +427,26 @@ before, 2 seconds after and a few minutes after each write. `20537` stayed at
 - After the write of 2026-11-21 the panel showed 21.11.2026 as the last filter
   change at once. "Replace filters" kept the current date until `4620` changed
   and then showed 20.05.2027, which matches `next_filter_change_date`.
+
+### 2026-12-02: Filter change date write through Home Assistant
+
+`async_set_filter_change_date()` was called through the `filter_change_date`
+date entity of the Home Assistant integration (`vallox-modbus` 0.3.0). The
+integration diagnostics read `20546..20548`, `20537` and `4620` before the
+first write and shortly after each write. `20537` stayed at 180 days and the
+other settings registers did not change.
+
+| Written date | `20546..20548` after the write | `4620` shortly after |
+| --- | --- | --- |
+| Initial state | `15`, `11`, `26` | `163` |
+| 2026-10-20 | `20`, `10`, `26` | `137` |
+| 2026-11-15 (restored) | `15`, `11`, `26` | `163` |
+
+- Both writes succeeded without an error.
+- `4620` had already followed the new date when the diagnostics were
+  downloaded, in both directions: 2027-04-18 is 137 days and 2027-05-14 is 163
+  days after 2026-12-02. On 2026-12-01 it had not changed 2 seconds after the
+  write, so the unit recalculates within a few minutes, not always at once.
+- After the test write the panel showed 20.10.2026 as the last filter change
+  and 18.04.2027 for "Replace filters". After the restore it showed 15.11.2026
+  and 14.05.2027.
